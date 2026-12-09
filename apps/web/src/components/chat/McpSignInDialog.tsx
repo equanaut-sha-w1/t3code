@@ -80,6 +80,23 @@ export function useMcpSignInDialog(options: {
       done();
     }
   };
+  const openSignInPage = async (url: string) => {
+    const current = attempt.current;
+    try {
+      await ensureLocalApi().shell.openExternal(url);
+    } catch {
+      if (current !== attempt.current) return;
+      setSignIn((state) =>
+        state?.phase === "ready" || state?.phase === "failed"
+          ? {
+              phase: "failed",
+              url,
+              message: gt`Could not open the sign-in page. Copy the link and open it in your browser.`,
+            }
+          : state,
+      );
+    }
+  };
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
 
   const dialog = (
@@ -115,11 +132,7 @@ export function useMcpSignInDialog(options: {
               }}
             >
               <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void ensureLocalApi().shell.openExternal(url)}
-                >
+                <Button variant="outline" size="sm" onClick={() => void openSignInPage(url)}>
                   <ExternalLinkIcon aria-hidden />
                   <T>Open sign-in page</T>
                 </Button>

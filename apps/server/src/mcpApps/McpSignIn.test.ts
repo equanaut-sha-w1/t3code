@@ -38,6 +38,8 @@ const harness = (options: {
   readonly removed?: boolean;
   /** The thread's session already reaches the server through the gateway. */
   readonly routed?: boolean;
+  readonly signedIn?: boolean;
+  readonly rejected?: boolean;
   /** The server was added after the session was prepared, so it has no route yet. */
   readonly unrouted?: boolean;
   /** The provider can't connect a server again in its live session. */
@@ -47,6 +49,7 @@ const harness = (options: {
   readonly othersWorking?: boolean;
 }) => {
   const calls = {
+    t3Started: 0,
     t3Completed: [] as Array<string>,
     native: [] as Array<string>,
     released: 0,
@@ -57,6 +60,7 @@ const harness = (options: {
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
         routes: () => Effect.succeed(options.routed === true),
+        signInRequired: () => Effect.succeed(options.rejected === true),
         signInTarget: (_thread, providerInstanceId, name) =>
           Effect.succeed(
             name === "logs" && providerInstanceId === claude && options.unrouted !== true
@@ -70,6 +74,7 @@ const harness = (options: {
     ),
     Layer.provide(
       Layer.mock(McpClientOAuth.McpClientOAuth)({
+        holdsToken: () => Effect.succeed(options.signedIn === true),
         start: (server) =>
           options.t3CantSignIn || options.untrusted
             ? Effect.fail(
@@ -81,7 +86,10 @@ const harness = (options: {
                   ...(options.untrusted ? { untrusted: true } : {}),
                 }),
               )
-            : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
+            : Effect.sync(() => {
+                calls.t3Started += 1;
+                return { authorizationUrl: "https://logs.example/authorize" };
+              }),
         complete: (_server, callbackUrl) =>
           Effect.sync(() => void calls.t3Completed.push(callbackUrl)),
       }),
@@ -154,6 +162,36 @@ const harness = (options: {
 };
 
 const callbackUrl = "http://127.0.0.1:4000/callback?code=c";
+
+it.effect("resolves a stale notice with the gateway grant without starting OAuth", () =>
+  Effect.gen(function* () {
+    for (const routed of [false, true]) {
+      const { calls, signIn } = harness({ enabled: true, routed, signedIn: true });
+      const started = yield* (yield* signIn).start(input);
+      assert.isNull(started.authorizationUrl);
+      assert.isNotNull(started.signedInAt);
+      assert.strictEqual(calls.t3Started, 0);
+      assert.deepStrictEqual(calls.native, []);
+      assert.strictEqual(calls.released, routed ? 0 : 1);
+    }
+  }),
+);
+
+it.effect("offers sign-in when the gateway rejected its saved grant", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = harness({
+      enabled: true,
+      routed: true,
+      signedIn: true,
+      rejected: true,
+    });
+    const started = yield* (yield* signIn).start(input);
+    assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
+    assert.isNull(started.signedInAt);
+    assert.strictEqual(calls.t3Started, 1);
+    assert.strictEqual(calls.released, 0);
+  }),
+);
 
 it.effect("signs a gateway server in through T3, then reopens the idle agent through it", () =>
   Effect.gen(function* () {

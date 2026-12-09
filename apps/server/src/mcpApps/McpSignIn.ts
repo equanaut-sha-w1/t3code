@@ -192,7 +192,7 @@ const make = Effect.gen(function* () {
     const [server] = routed === candidate ? [candidate] : yield* expanded([candidate]);
     return server?.transport.type === "http" &&
       parseCredentialDestination(server.transport.url) !== undefined
-      ? { server, oauth: oauth.value }
+      ? { server, oauth: oauth.value, gateway: gateway.value, matchesRoute: routed === candidate }
       : undefined;
   });
 
@@ -301,6 +301,15 @@ const make = Effect.gen(function* () {
       owners.delete(key);
       const target = yield* gatewayTarget(input);
       if (target !== undefined) {
+        const routed =
+          target.matchesRoute && (yield* target.gateway.routes(input.threadId, input.server));
+        const rejected =
+          routed && (yield* target.gateway.signInRequired(input.threadId, input.server));
+        // A notice can predate a sign-in from Settings or another client.
+        if (!rejected && (yield* target.oauth.holdsToken(target.server))) {
+          if (!routed) yield* reopenThroughGateway(input);
+          return { authorizationUrl: null, signedInAt: DateTime.formatIso(yield* DateTime.now) };
+        }
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
         if (started._tag === "Success") {
           owners.set(key, { owner: "t3" });
