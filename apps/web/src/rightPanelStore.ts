@@ -49,8 +49,8 @@ export interface DeviceTabTarget {
 }
 
 export type RightPanelSurface =
-  | { id: `browser:${string}`; kind: "preview"; resourceId: string }
-  | { id: "browser:new"; kind: "preview"; resourceId: null }
+  | { id: `browser:${string}`; kind: "preview"; resourceId: string; pinned?: true }
+  | { id: "browser:new"; kind: "preview"; resourceId: null; pinned?: never }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
   | {
       id: `terminal:${string}`;
@@ -274,6 +274,7 @@ interface RightPanelStoreState {
   /** Agent-driven activation. Not a user action, so it does not move keyboard focus. */
   revealSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
+  setBrowserPinned: (ref: ScopedThreadRef, surfaceId: string, pinned: boolean) => void;
   closeSurfaces: (ref: ScopedThreadRef, surfaceIds: readonly string[]) => void;
   closeOtherSurfaces: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeSurfacesToRight: (ref: ScopedThreadRef, surfaceId: string) => void;
@@ -1347,6 +1348,32 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       revealSurface: (ref, surfaceId) =>
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => activated(current, surfaceId)),
+        ),
+      setBrowserPinned: (ref, surfaceId, pinned) =>
+        set((state) =>
+          updateThread(state, scopedThreadKey(ref), (current) => {
+            const surface = current.surfaces.find((entry) => entry.id === surfaceId);
+            if (
+              !surface ||
+              surface.kind !== "preview" ||
+              !surface.resourceId ||
+              (surface.pinned === true) === pinned
+            )
+              return current;
+            return {
+              ...current,
+              surfaces: current.surfaces.map((entry) =>
+                entry.id === surfaceId
+                  ? {
+                      id: surface.id,
+                      kind: "preview",
+                      resourceId: surface.resourceId,
+                      ...(pinned ? { pinned: true as const } : {}),
+                    }
+                  : entry,
+              ),
+            };
+          }),
         ),
       closeSurface: (ref, surfaceId) => get().closeSurfaces(ref, [surfaceId]),
       closeSurfaces: (ref, surfaceIds) => {

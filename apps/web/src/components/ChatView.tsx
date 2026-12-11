@@ -4588,6 +4588,9 @@ export default function ChatView(props: ChatViewProps) {
           onAddBrowser={() => createBrowserSurface()}
           onAddBrowserInProfile={createBrowserSurfaceStable}
           onDuplicateBrowser={duplicateBrowserSurfaceStable}
+          onSetBrowserPinned={(surfaceId, pinned) => {
+            useRightPanelStore.getState().setBrowserPinned(activeThreadRef, surfaceId, pinned);
+          }}
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}

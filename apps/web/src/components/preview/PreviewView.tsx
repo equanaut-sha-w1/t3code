@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
   FILL_PREVIEW_VIEWPORT,
@@ -80,6 +81,11 @@ import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
+import {
+  KEEPER_FILL_STORE,
+  KEEPER_WEB_VAULT,
+  PreviewExtensionsMenu,
+} from "./PreviewExtensionsMenu";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
 import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
@@ -204,6 +210,7 @@ export function PreviewView({
     Boolean(onSendAnnotation);
   const activeRecordingTabIds = useActiveBrowserRecordingTabIds();
   const pickActiveRef = useRef<{ cancelled: boolean } | null>(null);
+  const openingKeeperVault = useRef(false);
   const [annotationVoice, setAnnotationVoice] =
     useState<DesktopPreviewAnnotationVoiceConfig | null>(null);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -278,6 +285,11 @@ export function PreviewView({
   const browserDefaults = useBrowserDefaults();
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
+  const showExtensions =
+    useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope) &&
+    !serverOwnsRendering &&
+    Boolean(previewBridge && localApi) &&
+    activeProfileId !== INCOGNITO_BROWSER_PROFILE_ID;
   const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, messages);
   const panelRect = useBrowserSurfaceStore((state) =>
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
@@ -469,6 +481,42 @@ export function PreviewView({
     // A desktop tab's localhost is the environment's; the system browser needs its own route there.
     const externalUrl = isServerTab ? url : resolveExternalServerUrl(threadRef.environmentId, url);
     void localApi.shell.openExternal(externalUrl).catch(() => undefined);
+  };
+
+  const handleOpenKeeperVault = async () => {
+    if (!showExtensions || openingKeeperVault.current) return;
+    const existing = Object.values(previewState.sessions).find(
+      (session) =>
+        (session.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === activeProfileId &&
+        session.runtime !== "server" &&
+        session.navStatus._tag !== "Idle" &&
+        session.navStatus.url.startsWith(KEEPER_WEB_VAULT),
+    );
+    const panel = useRightPanelStore.getState();
+    if (existing) {
+      panel.openBrowser(threadRef, existing.tabId);
+      panel.setBrowserPinned(threadRef, `browser:${existing.tabId}`, true);
+      return;
+    }
+    openingKeeperVault.current = true;
+    try {
+      const result = await openPreviewSession({
+        openPreview: open,
+        threadRef,
+        url: KEEPER_WEB_VAULT,
+        profileId: activeProfileId,
+        runtime: "desktop",
+      });
+      if (result._tag === "Failure") {
+        if (!isAtomCommandInterrupted(result))
+          toastManager.add({ type: "error", title: gt`Unable to open Keeper Web Vault` });
+        return;
+      }
+      panel.openBrowser(threadRef, result.value.tabId);
+      panel.setBrowserPinned(threadRef, `browser:${result.value.tabId}`, true);
+    } finally {
+      openingKeeperVault.current = false;
+    }
   };
 
   const moveTarget = alternatePreviewRuntime(
@@ -1013,33 +1061,48 @@ export function PreviewView({
           ) : null
         }
         trailingActions={
-          moreMenuActions ? (
-            <PreviewMoreMenu
-              enabled={
-                runtimeTabId !== null &&
-                (serverOwnsRendering || (desktopOverlay?.hasWebContents ?? false))
-              }
-              actions={moreMenuActions}
-              {...(moveTarget
-                ? { move: { label: moveLabel, onMove: () => void handleMoveTab() } }
-                : {})}
-              profileName={activeProfileName}
-              findShortcutLabel={shortcutLabelForCommand(keybindings, "preview.find", {
-                context: { previewFocus: true },
-              })}
-              zoomFactor={
-                serverOwnsRendering ? serverZoomFactor : (desktopOverlay?.zoomFactor ?? 1)
-              }
-              colorScheme={
-                serverOwnsRendering
-                  ? (snapshot?.colorScheme ?? "system")
-                  : (desktopOverlay?.colorScheme ?? "system")
-              }
-              deviceToolbarVisible={viewport._tag !== "fill"}
-              onToggleDeviceToolbar={handleToggleDeviceToolbar}
-              nativePictureInPicture={desktopOverlay?.pictureInPicture ?? false}
-            />
-          ) : null
+          <>
+            {showExtensions ? (
+              <PreviewExtensionsMenu
+                onOpenVault={() => void handleOpenKeeperVault()}
+                onOpenStore={() =>
+                  void localApi?.shell.openExternal(KEEPER_FILL_STORE).catch(() => {
+                    toastManager.add({
+                      type: "error",
+                      title: gt`Unable to open the Chrome Web Store`,
+                    });
+                  })
+                }
+              />
+            ) : null}
+            {moreMenuActions ? (
+              <PreviewMoreMenu
+                enabled={
+                  runtimeTabId !== null &&
+                  (serverOwnsRendering || (desktopOverlay?.hasWebContents ?? false))
+                }
+                actions={moreMenuActions}
+                {...(moveTarget
+                  ? { move: { label: moveLabel, onMove: () => void handleMoveTab() } }
+                  : {})}
+                profileName={activeProfileName}
+                findShortcutLabel={shortcutLabelForCommand(keybindings, "preview.find", {
+                  context: { previewFocus: true },
+                })}
+                zoomFactor={
+                  serverOwnsRendering ? serverZoomFactor : (desktopOverlay?.zoomFactor ?? 1)
+                }
+                colorScheme={
+                  serverOwnsRendering
+                    ? (snapshot?.colorScheme ?? "system")
+                    : (desktopOverlay?.colorScheme ?? "system")
+                }
+                deviceToolbarVisible={viewport._tag !== "fill"}
+                onToggleDeviceToolbar={handleToggleDeviceToolbar}
+                nativePictureInPicture={desktopOverlay?.pictureInPicture ?? false}
+              />
+            ) : null}
+          </>
         }
       />
 

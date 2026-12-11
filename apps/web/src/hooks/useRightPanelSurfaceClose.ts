@@ -108,11 +108,15 @@ export function useRightPanelSurfaceClose(input: {
       () => undefined,
     );
   };
-  const finishClose = (toClose: readonly RightPanelSurface[]) => {
+  const finishClose = (toClose: readonly RightPanelSurface[], preservePins = false) => {
     if (!threadRef) return;
     const store = useRightPanelStore.getState();
     const { activeSurfaceId, surfaces } = selectThreadRightPanelState(store.byThreadKey, threadRef);
-    const openIds = new Set(surfaces.map((surface) => surface.id));
+    const openIds = new Set(
+      surfaces
+        .filter((surface) => !preservePins || surface.kind !== "preview" || surface.pinned !== true)
+        .map((surface) => surface.id),
+    );
     const closingSurfaces = toClose.filter((surface) => openIds.has(surface.id));
     if (closingSurfaces.length === 0) return;
     // Close the tabs before releasing sessions, which can prune the tabs during reconciliation.
@@ -138,8 +142,11 @@ export function useRightPanelSurfaceClose(input: {
   };
   const labelFor = (terminalId: string) =>
     terminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, m);
-  const closeSurfaces = (toClose: readonly RightPanelSurface[]) => {
+  const closeSurfaces = (requested: readonly RightPanelSurface[], preservePins = false) => {
     if (!threadRef) return;
+    const toClose = preservePins
+      ? requested.filter((surface) => surface.kind !== "preview" || surface.pinned !== true)
+      : requested;
     closeAfterAgentBrowserConfirmation(toClose, () => {
       const labels = readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
         ? toClose.flatMap((surface) =>
@@ -148,11 +155,11 @@ export function useRightPanelSurfaceClose(input: {
         : [];
       const [first, ...rest] = labels;
       if (first === undefined) {
-        finishClose(toClose);
+        finishClose(toClose, preservePins);
         return;
       }
       void confirmTerminalClose([first, ...rest]).then((confirmed) => {
-        if (confirmed) finishClose(toClose);
+        if (confirmed) finishClose(toClose, preservePins);
       });
     });
   };
@@ -180,15 +187,20 @@ export function useRightPanelSurfaceClose(input: {
     );
   });
   const closeOtherSurfaces = useStableCallback((surface: RightPanelSurface) =>
-    closeSurfaces(surfaces.filter((entry) => entry.id !== surface.id)),
+    closeSurfaces(
+      surfaces.filter((entry) => entry.id !== surface.id),
+      true,
+    ),
   );
   const closeSurfacesToRight = useStableCallback((surface: RightPanelSurface) => {
     const surfaceIndex = surfaces.findIndex((entry) => entry.id === surface.id);
     if (surfaceIndex < 0) return;
-    closeSurfaces(surfaces.slice(surfaceIndex + 1));
+    closeSurfaces(surfaces.slice(surfaceIndex + 1), true);
   });
-  const closeAllSurfaces = useStableCallback(() => closeSurfaces(surfaces));
-  const closeSelectedSurfaces = useStableCallback(closeSurfaces);
+  const closeAllSurfaces = useStableCallback(() => closeSurfaces(surfaces, true));
+  const closeSelectedSurfaces = useStableCallback((selected: readonly RightPanelSurface[]) =>
+    closeSurfaces(selected, true),
+  );
 
   return {
     closeSurface,

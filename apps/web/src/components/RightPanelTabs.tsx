@@ -55,6 +55,7 @@ import {
   Files,
   Globe2,
   MessagesSquare,
+  Pin,
   Plus,
   TerminalSquare,
   Volume2Icon,
@@ -168,6 +169,7 @@ export interface RightPanelTabsProps {
   onMoveSurfaces?: (surfaceIds: readonly string[], targetId: string) => void;
   onCopyFilePath: (relativePath: string) => void;
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
+  onSetBrowserPinned?: (surfaceId: string, pinned: boolean) => void;
   onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;
@@ -250,6 +252,7 @@ type TabContextMenuAction =
   | "rename"
   | "copy-path"
   | "duplicate"
+  | "toggle-pin"
   | "toggle-mute"
   | "close"
   | "close-selected"
@@ -1092,6 +1095,9 @@ function RightPanelTab(
           />
         ) : null}
       </PanelTabCloseButton>
+      {surface.kind === "preview" && surface.pinned === true ? (
+        <Pin className="size-3 shrink-0" aria-label={gt`Pinned tab`} />
+      ) : null}
       {audio === "none" || !audioRuntimeTabId ? null : (
         <SharedTooltipTrigger
           render={
@@ -1433,6 +1439,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
     if (surface.kind === "preview") {
+      if (surface.resourceId && props.onSetBrowserPinned) {
+        items.push({
+          id: "toggle-pin",
+          label: surface.pinned === true ? gt`Unpin tab` : gt`Pin tab`,
+        });
+      }
       items.push({
         id: "duplicate",
         label: gt`Duplicate`,
@@ -1449,6 +1461,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ),
       });
     }
+    const unpinned = (entry: RightPanelSurface) =>
+      entry.kind !== "preview" || entry.pinned !== true;
+    const hasPinned = props.surfaces.some((entry) => !unpinned(entry));
     items.push(
       selectedIds.includes(surface.id)
         ? { id: "close-selected", label: gt`Close selected tabs` }
@@ -1456,17 +1471,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       {
         id: "close-others",
         label: gt`Close others`,
-        disabled: props.surfaces.length <= 1,
+        disabled: !props.surfaces.some((entry) => entry.id !== surface.id && unpinned(entry)),
       },
       {
         id: "close-to-right",
         label: gt`Close to the right`,
-        disabled: surfaceIndex >= props.surfaces.length - 1,
+        disabled: !props.surfaces.slice(surfaceIndex + 1).some(unpinned),
       },
       {
         id: "close-all",
-        label: gt`Close all`,
-        disabled: props.surfaces.length === 0,
+        label: hasPinned ? gt`Close unpinned tabs` : gt`Close all`,
+        disabled: !props.surfaces.some(unpinned),
       },
     );
 
@@ -1496,6 +1511,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         break;
       case "duplicate":
         props.onDuplicateBrowser?.(surface);
+        break;
+      case "toggle-pin":
+        if (surface.kind === "preview") {
+          props.onSetBrowserPinned?.(surface.id, surface.pinned !== true);
+        }
         break;
       case "toggle-mute": {
         const runtimeTabId =

@@ -41,6 +41,28 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("persists browser pins for the owning thread while the browser session remains open", async () => {
+    const store = useRightPanelStore.getState();
+    store.openBrowser(refA, "work");
+    store.openBrowser(refB, "work");
+    store.setBrowserPinned(refA, "browser:work", true);
+
+    await reloadRightPanelStore();
+    const restored = useRightPanelStore.getState();
+    restored.reconcileBrowserSurfaces(refA, ["work", "another"]);
+    expect(selectThreadRightPanelState(restored.byThreadKey, refB).surfaces[0]).not.toHaveProperty(
+      "pinned",
+    );
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces[0],
+    ).toMatchObject({ id: "browser:work", pinned: true });
+
+    restored.setBrowserPinned(refA, "browser:work", false);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces[0],
+    ).not.toHaveProperty("pinned");
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

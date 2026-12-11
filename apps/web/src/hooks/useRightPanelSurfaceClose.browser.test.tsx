@@ -134,6 +134,22 @@ it.each([
   },
 );
 
+it("closes unpinned tabs and retains the pinned browser during a bulk close", async () => {
+  const { original, Harness, resolve } = setup("all");
+  const store = useRightPanelStore.getState();
+  store.openBrowser(original, "work");
+  store.openBrowser(original, "temporary");
+  store.setBrowserPinned(original, "browser:work", true);
+
+  await using screen = await render(<Harness threadRef={original} />);
+  await screen.getByRole("button").click();
+  await act(async () => resolve(true));
+
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, original).surfaces,
+  ).toEqual([{ id: "browser:work", kind: "preview", resourceId: "work", pinned: true }]);
+});
+
 it.each([
   { mode: "single", outcome: "cancel" },
   { mode: "single", outcome: "revoked" },
