@@ -32,6 +32,8 @@ class ProjectSyncError extends Schema.TaggedError<ProjectSyncError>()("ProjectSy
   message: Schema.String,
 }) {}
 
+const encodeSyncReceipt = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 export const projectSyncCommand = Command.make(
   "sync",
   {
@@ -193,9 +195,7 @@ export const projectSyncCommand = Command.make(
         if (!finished) receipt.unfinished += 1;
       }
 
-      const output = flags.json
-        ? yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(receipt)
-        : receipt;
+      const output = flags.json ? yield* encodeSyncReceipt(receipt) : receipt;
       yield* Console.log(output);
       if (receipt.unfinished > 0) {
         return yield* new ProjectSyncError({
